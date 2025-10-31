@@ -6,11 +6,17 @@ import { JSONFile } from 'lowdb/node';
 import bodyParser from 'body-parser';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
+import 'dotenv/config';
 
 //Initialize the express 'app' object
 let app = express();
 
-//Connect to database
+//Gist configuration
+let GITHUB_TOKEN = process.env.GITHUB_TOKEN;
+let GIST_ID = 'e1d4f836bfc378180b5b047382c456ca';
+let GIST_FILENAME = 'confessions.json';
+
+//Connect to database (lowdb setup)
 let defaultData = { confessionsData: [] };
 let adapter = new JSONFile('db.json');
 let db = new Low(adapter, defaultData);
@@ -20,10 +26,10 @@ db.read().then(() => {
     console.log('Database intialized');
 })
 
-//Initialize the express 'app' object 2
+//Initialize the express 'app' object 2 (serve static file)
 app.use('/', express.static('public'));
 
-//To parse JSON
+//To parse JSON (serve static file)
 app.use(express.json());
 
 //Route listening for a post request
@@ -39,16 +45,6 @@ app.post('/newData', (request, response) => {
             response.json({ task: "success" });
         });
 });
-
-app.get('/getData', (request, response) => {
-    //Load values/fetch from database
-    db.read()
-        .then(() => {
-            let obj = { data: db.data.confessionsData }
-            response.json(obj);
-        });
-});
-
 
 //Initialize HTTP server
 //let http = import('http');
@@ -72,11 +68,10 @@ io.sockets.on('connection', function (socket) {
         console.log('Received a msg event');
         console.log(data);
 
-        //Save confessions to db.json
+        //Save confessions locally to db.json
         let obj = {
             msg: data.msg
         }
-
         db.data.confessionsData.push(obj);
         db.write()
             .then(() => {
@@ -84,6 +79,46 @@ io.sockets.on('connection', function (socket) {
 
                 //Send a response to ALL clients
                 io.sockets.emit('msg', data);
+
+                //Update Gist with new confession
+                return fetch('https://api.github.com/gists/' + GIST_ID, {
+                    headers: {
+                        'Authorization': 'token ' + GITHUB_TOKEN,
+                        'Accept': 'application/vnd.github.v3+json'
+                    }
+                });
+            })
+            .then(response => response.json())
+            .then(gist => {
+                //Parse existing gist content
+                let content = gist.files[GIST_FILENAME].content;
+                let gistData = JSON.parse(content);
+
+                //Add new confession
+                gistData.confessionsData.push(obj);
+
+                //Write back to Gist
+                return fetch('https://api.github.com/gists/' + GIST_ID, {
+                    method: 'PATCH',
+                    headers: {
+                        'Authorization': 'token ' + GITHUB_TOKEN,
+                        'Accept': 'application/vnd.github.v3+json',
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        files: {
+                            [GIST_FILENAME]: {
+                                content: JSON.stringify(gistData)
+                            }
+                        }
+                    })
+                });
+            })
+            .then(() => {
+                console.log('Confession saved to Gist');
+            })
+            .catch(err => {
+                console.error('Error saving confession to Gist:', err);
             });
     });
 
@@ -91,6 +126,29 @@ io.sockets.on('connection', function (socket) {
     socket.on('disconnect', function () {
         console.log('A client has disconnected: ' + socket.id);
     });
+});
+
+//Route to get all confessions
+app.get('/getData', (request, response) => {
+    //Read current data from Gist
+    fetch('https://api.github.com/gists/' + GIST_ID, {
+        headers: {
+            'Authorization': 'token' + GITHUB_TOKEN,
+            'Accept': 'application/vnd.github.v3+json'
+        }
+    })
+        .then(response => response.json())
+        .then(gist => {
+            let content = gist.files[GIST_FILENAME].content;
+            let gistData = JSON.parse(content);
+
+            //Send all previous confessions to client
+            response.json({ data: gistData.confessionsData })
+        })
+        .catch(error => {
+            console.error('Error loading confessions from Gist:', error);
+        })
+
 });
 
 

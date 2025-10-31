@@ -42,6 +42,22 @@ window.addEventListener('load', function () {
         msgInput.value = "";
     });
 
+//Load all previous confessions automatically
+this.fetch('/getData')
+.then(response => response.json())
+.then(data => {
+    console.log('Loading previous confessions: ', data.data);
+    for (let i = 0; i < data.data.length; i++) {
+        let string = "Anonymous: " + data.data[i].msg;
+        let elt = document.createElement('p');
+        elt.innerHTML = string;
+        inputBox.appendChild(elt);
+    }
+})
+.catch(error => {
+    console.error('Error loading confessions:', error);
+})
+
 });
 
 
